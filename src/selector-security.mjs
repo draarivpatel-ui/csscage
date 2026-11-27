@@ -185,7 +185,7 @@ function inspectSelectorPart(part, policy, report) {
       startOfComplex = true;
       continue;
     }
-    if (token.type === 'ident' && startOfComplex) {
+    if (token.type === 'ident' && !attributeInterior.has(index)) {
       const lower = token.value.toLowerCase();
       if (lower === 'html' || lower === 'body' || lower === 'head') {
         report('CSSCAGE_ESCAPING_SELECTOR_BLOCKED', 'selector targets document structure outside the isolated scope', token);

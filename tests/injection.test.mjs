@@ -222,3 +222,29 @@ test('inline sanitizing twice is stable after legacy script removal', () => {
   assert.equal(second.style, first.style);
   assert.deepEqual(second.findings, []);
 });
+
+test('comment-separated delimiter tokens cannot reassemble a style end tag', () => {
+  for (const input of [
+    '.a</*x*///*x*/style{color:red}',
+    '.a</*x*///*x*/StYle{color:red}',
+    '@media all{.a</*x*///*x*/style{color:red}}'
+  ]) {
+    const result = expectUnsafe(input, 'CSSCAGE_STYLE_BREAKOUT');
+    assert.equal(result.css, '');
+  }
+});
+
+test('delimiter tokens cannot reassemble comment splitting in canonical output', () => {
+  for (const input of [
+    '.a{background:u//**/*x*/**//rl("https://evil.example/x")}',
+    '.a{width:e//**/*x*/**//pression(alert(1))}'
+  ]) {
+    const result = expectUnsafe(input, 'CSSCAGE_MALFORMED_CSS');
+    assert.equal(result.css, '');
+  }
+});
+
+test('serialized output is verified as a stable canonical fixed point', () => {
+  const result = expectUnsafe('.a{background:u//**/*x*/**//rl("https://evil.example/x")}', 'CSSCAGE_MALFORMED_CSS');
+  assert.equal(result.css, '');
+});

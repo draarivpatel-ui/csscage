@@ -208,3 +208,9 @@ test('combinator-only leading selector cannot become valid after scope prefixing
   const result = expectUnsafe('> .x{color:red}', 'CSSCAGE_MALFORMED_SELECTOR', { scopeSelector: '.scope' });
   assert.equal(result.css, '');
 });
+
+test('document structure type selectors are blocked inside forgiving pseudos', () => {
+  for (const selector of [':is(html)', ':where(body)', '.x:not(html)', '.x:is(body,.y)']) {
+    expectUnsafe(selector + '{color:red}', 'CSSCAGE_ESCAPING_SELECTOR_BLOCKED', { scopeSelector: '.scope' });
+  }
+});

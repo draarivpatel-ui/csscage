@@ -133,6 +133,9 @@ function isNonGlobalIpv6(groups) {
   if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
     return isNonGlobalIpv4([(groups[6] >> 8) & 255, groups[6] & 255, (groups[7] >> 8) & 255, groups[7] & 255]);
   }
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) {
+    return isNonGlobalIpv4([(groups[6] >> 8) & 255, groups[6] & 255, (groups[7] >> 8) & 255, groups[7] & 255]);
+  }
   return false;
 }
 
@@ -1302,7 +1305,7 @@ function inspectSelectorPart(part, policy, report) {
       startOfComplex = true;
       continue;
     }
-    if (token.type === 'ident' && startOfComplex) {
+    if (token.type === 'ident' && !attributeInterior.has(index)) {
       const lower = token.value.toLowerCase();
       if (lower === 'html' || lower === 'body' || lower === 'head') {
         report('CSSCAGE_ESCAPING_SELECTOR_BLOCKED', 'selector targets document structure outside the isolated scope', token);
@@ -2057,18 +2060,6 @@ function compactTokenText(token) {
   return output.value;
 }
 
-function rawUrlTokenText(token) {
-  if (token.type === 'ident' || token.type === 'string' || token.type === 'bad-string' || token.type === 'url' || token.type === 'bad-url') return token.value || '';
-  if (token.type === 'hash') return '#' + (token.value || '');
-  if (token.type === 'number' || token.type === 'percentage') return token.repr || '';
-  if (token.type === 'dimension') return (token.repr || '') + (token.unit || '');
-  if (token.type === 'delim') return token.value || '';
-  if (token.type.length === 1) return token.type;
-  if (token.type === 'cdo') return '<!--';
-  if (token.type === 'cdc') return '-->';
-  return '';
-}
-
 function makeStringToken(value, reference) {
   return {
     type: 'string',
@@ -2091,26 +2082,18 @@ function analyzeUrlFunction(tokens, index, closeIndex, policy, state, meta, urlR
   const functionToken = tokens[index];
   let content = '';
   let sawContent = false;
-  let pendingWhitespace = false;
-  let interiorWhitespace = false;
   let malformed = false;
   for (let cursor = index + 1; cursor < closeIndex; cursor += 1) {
     const token = tokens[cursor];
-    if (isOpening(token)) {
+    if (token.type === 'whitespace') continue;
+    if (isOpening(token) || token.type !== 'string' || sawContent) {
       malformed = true;
       break;
     }
-    if (token.type === 'whitespace') {
-      if (sawContent) pendingWhitespace = true;
-      continue;
-    }
-    if (pendingWhitespace) interiorWhitespace = true;
-    if (token.type === ';' || token.type === ',' || token.type === 'bad-string') malformed = true;
     sawContent = true;
-    pendingWhitespace = false;
-    content += rawUrlTokenText(token);
+    content = token.value;
   }
-  if (malformed || !sawContent || interiorWhitespace) {
+  if (malformed || !sawContent) {
     reportSecurityFinding(state, 'CSSCAGE_MALFORMED_URL', 'malformed url() function', functionToken, meta);
     return false;
   }
@@ -2216,7 +2199,7 @@ function analyzeValueTokens(tokens, policy, state, pairs, meta) {
           if (closeIndex < 0 || !analyzeUrlFunction(tokens, index, closeIndex, policy, state, meta, urlRewrites)) ok = false;
         }
         calc = name === 'calc' || name === 'min' || name === 'max' || name === 'clamp';
-        imageStrings = name === 'image-set' || name === '-webkit-image-set';
+        imageStrings = name === 'image-set' || name === '-webkit-image-set' || name === 'image';
       }
       if (!imageStrings && token.type === '(' && stack.length > 0) imageStrings = stack[stack.length - 1].imageStrings;
       if (calc) calcDepth += 1;
@@ -2344,6 +2327,10 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
       reportSecurityFinding(state, 'CSSCAGE_INVISIBLE_TRAP_BLOCKED', 'zero-opacity interactive traps are blocked', token, meta);
       ok = false;
     }
+  }
+  if (property === 'unicode-bidi' && compactValue.includes('var(')) {
+    reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'var() cannot supply unicode-bidi values', token, meta);
+    ok = false;
   }
   if (property === 'unicode-bidi' && (compactValue === 'bidi-override' || compactValue === 'plaintext' || compactValue === 'isolate-override')) {
     reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'bidirectional text override values are blocked', token, meta);
@@ -2684,7 +2671,7 @@ function createLineIndexer(text) {
 }
 
 function isBidiControl(code) {
-  return (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0x061c;
+  return (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0x061c || code === 0x200e || code === 0x200f;
 }
 
 function validateInputText(text, policy, state, stats) {
@@ -2853,7 +2840,7 @@ function parseCommon(text, policy, state, stats) {
   return { tokens: tokenized.tokens, pairs: paired.pairs, comments: tokenized.comments };
 }
 
-function evaluate(input, options, mode) {
+function evaluate(input, options, mode, verifyCanonical = true) {
   const policy = normalizeCssPolicyOptions(options);
   const stats = emptyStats();
   const preliminaryText = typeof input === 'string' ? input : '';
@@ -2888,6 +2875,19 @@ function evaluate(input, options, mode) {
   if (!state.failClosed && stats.outputBytes > policy.maxOutputBytes) {
     addFinding(state, { code: 'CSSCAGE_OUTPUT_TOO_LARGE', message: 'sanitized output exceeds the byte bound', position: 0, limit: policy.maxOutputBytes });
     state.failClosed = true;
+  }
+  if (!state.failClosed && output.toLowerCase().includes('</style')) {
+    addFinding(state, { code: 'CSSCAGE_STYLE_BREAKOUT', message: 'serialized output contains a style end-tag breakout sequence', position: 0 });
+    state.failClosed = true;
+  }
+  if (!state.failClosed && verifyCanonical && output.length > 0) {
+    const verification = evaluate(output, options, mode, false);
+    if (verification.output !== output) {
+      addFinding(state, { code: 'CSSCAGE_MALFORMED_CSS', message: 'serialized output is not a stable canonical form; output was suppressed fail-closed', position: 0 });
+      state.failClosed = true;
+    }
+  }
+  if (state.failClosed) {
     output = '';
     stats.outputBytes = 0;
   }

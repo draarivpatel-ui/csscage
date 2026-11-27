@@ -135,18 +135,6 @@ function compactTokenText(token) {
   return output.value;
 }
 
-function rawUrlTokenText(token) {
-  if (token.type === 'ident' || token.type === 'string' || token.type === 'bad-string' || token.type === 'url' || token.type === 'bad-url') return token.value || '';
-  if (token.type === 'hash') return '#' + (token.value || '');
-  if (token.type === 'number' || token.type === 'percentage') return token.repr || '';
-  if (token.type === 'dimension') return (token.repr || '') + (token.unit || '');
-  if (token.type === 'delim') return token.value || '';
-  if (token.type.length === 1) return token.type;
-  if (token.type === 'cdo') return '<!--';
-  if (token.type === 'cdc') return '-->';
-  return '';
-}
-
 function makeStringToken(value, reference) {
   return {
     type: 'string',
@@ -169,26 +157,18 @@ function analyzeUrlFunction(tokens, index, closeIndex, policy, state, meta, urlR
   const functionToken = tokens[index];
   let content = '';
   let sawContent = false;
-  let pendingWhitespace = false;
-  let interiorWhitespace = false;
   let malformed = false;
   for (let cursor = index + 1; cursor < closeIndex; cursor += 1) {
     const token = tokens[cursor];
-    if (isOpening(token)) {
+    if (token.type === 'whitespace') continue;
+    if (isOpening(token) || token.type !== 'string' || sawContent) {
       malformed = true;
       break;
     }
-    if (token.type === 'whitespace') {
-      if (sawContent) pendingWhitespace = true;
-      continue;
-    }
-    if (pendingWhitespace) interiorWhitespace = true;
-    if (token.type === ';' || token.type === ',' || token.type === 'bad-string') malformed = true;
     sawContent = true;
-    pendingWhitespace = false;
-    content += rawUrlTokenText(token);
+    content = token.value;
   }
-  if (malformed || !sawContent || interiorWhitespace) {
+  if (malformed || !sawContent) {
     reportSecurityFinding(state, 'CSSCAGE_MALFORMED_URL', 'malformed url() function', functionToken, meta);
     return false;
   }
@@ -294,7 +274,7 @@ function analyzeValueTokens(tokens, policy, state, pairs, meta) {
           if (closeIndex < 0 || !analyzeUrlFunction(tokens, index, closeIndex, policy, state, meta, urlRewrites)) ok = false;
         }
         calc = name === 'calc' || name === 'min' || name === 'max' || name === 'clamp';
-        imageStrings = name === 'image-set' || name === '-webkit-image-set';
+        imageStrings = name === 'image-set' || name === '-webkit-image-set' || name === 'image';
       }
       if (!imageStrings && token.type === '(' && stack.length > 0) imageStrings = stack[stack.length - 1].imageStrings;
       if (calc) calcDepth += 1;
@@ -422,6 +402,10 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
       reportSecurityFinding(state, 'CSSCAGE_INVISIBLE_TRAP_BLOCKED', 'zero-opacity interactive traps are blocked', token, meta);
       ok = false;
     }
+  }
+  if (property === 'unicode-bidi' && compactValue.includes('var(')) {
+    reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'var() cannot supply unicode-bidi values', token, meta);
+    ok = false;
   }
   if (property === 'unicode-bidi' && (compactValue === 'bidi-override' || compactValue === 'plaintext' || compactValue === 'isolate-override')) {
     reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'bidirectional text override values are blocked', token, meta);

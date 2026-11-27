@@ -254,3 +254,56 @@ test('surviving output contains no external host after mixed input', () => {
   const result = expectNeutralized('.a{background:url("https://evil.example/x");color:red}', 'CSSCAGE_EXTERNAL_URL_BLOCKED', ['evil.example'], theme);
   assert.equal(result.css, '.a{color:red;}');
 });
+
+test('image() bare string external URL is blocked', () => {
+  for (const input of [
+    '.a{background:image("https://evil.example/x")}',
+    '.a{background:image(ltr "https://evil.example/x",black)}',
+    '.a{background:cross-fade(image("https://evil.example/x"),url(#x),50%)}',
+    '.a{content:image("https://evil.example/x")}',
+    '.a{background:image-set(image("https://evil.example/x") 1x)}'
+  ]) {
+    expectUnsafe(input, 'CSSCAGE_EXTERNAL_URL_BLOCKED', theme);
+  }
+});
+
+test('image() local fragment string survives', () => {
+  const result = expectSafe('.a{background:image("#local",black)}', theme);
+  assert.ok(result.css.includes('image('));
+});
+
+test('image() allowlisted HTTPS string survives when explicitly enabled', () => {
+  const result = expectSafe('.a{background:image("https://cdn.example.com/x.png",black)}', allowCdn);
+  assert.ok(result.css.includes('https://cdn.example.com/x.png'));
+});
+
+test('var() cannot substitute a URL string inside image()', () => {
+  expectUnsafe('.a{background:image(var(--missing,"https://evil.example/x"))}', 'CSSCAGE_VARIABLE_FUNCTION_BLOCKED', {
+    preset: 'theme',
+    allowCustomProperties: true,
+    allowVariables: true
+  });
+});
+
+test('IPv4-compatible IPv6 loopback forms are blocked', () => {
+  for (const host of ['::127.0.0.1', '::7f00:1']) {
+    const options = { preset: 'theme', allowExternalUrls: true, allowedUrlHosts: [host] };
+    expectUnsafe('.a{background:url("https://[' + host + ']/x")}', 'CSSCAGE_PRIVATE_URL_BLOCKED', options);
+  }
+});
+
+test('IPv4-compatible IPv6 cloud metadata form is blocked', () => {
+  const host = '::a9fe:a9fe';
+  const options = { preset: 'theme', allowExternalUrls: true, allowedUrlHosts: [host] };
+  expectUnsafe('.a{background:url("https://[' + host + ']/latest/meta-data")}', 'CSSCAGE_PRIVATE_URL_BLOCKED', options);
+});
+
+test('full-form IPv4-mapped IPv6 loopback is blocked', () => {
+  const host = '0:0:0:0:0:ffff:7f00:1';
+  const options = { preset: 'theme', allowExternalUrls: true, allowedUrlHosts: [host] };
+  expectUnsafe('.a{background:url("https://[' + host + ']/x")}', 'CSSCAGE_PRIVATE_URL_BLOCKED', options);
+});
+
+test('adjacent strings inside quoted url() are malformed instead of concatenated', () => {
+  expectUnsafe('.a{background:url("https://cdn.example.com/x"".png")}', 'CSSCAGE_MALFORMED_URL', allowCdn);
+});

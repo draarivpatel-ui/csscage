@@ -26,7 +26,7 @@ function createLineIndexer(text) {
 }
 
 function isBidiControl(code) {
-  return (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0x061c;
+  return (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0x061c || code === 0x200e || code === 0x200f;
 }
 
 function validateInputText(text, policy, state, stats) {
@@ -195,7 +195,7 @@ function parseCommon(text, policy, state, stats) {
   return { tokens: tokenized.tokens, pairs: paired.pairs, comments: tokenized.comments };
 }
 
-function evaluate(input, options, mode) {
+function evaluate(input, options, mode, verifyCanonical = true) {
   const policy = normalizeCssPolicyOptions(options);
   const stats = emptyStats();
   const preliminaryText = typeof input === 'string' ? input : '';
@@ -230,6 +230,19 @@ function evaluate(input, options, mode) {
   if (!state.failClosed && stats.outputBytes > policy.maxOutputBytes) {
     addFinding(state, { code: 'CSSCAGE_OUTPUT_TOO_LARGE', message: 'sanitized output exceeds the byte bound', position: 0, limit: policy.maxOutputBytes });
     state.failClosed = true;
+  }
+  if (!state.failClosed && output.toLowerCase().includes('</style')) {
+    addFinding(state, { code: 'CSSCAGE_STYLE_BREAKOUT', message: 'serialized output contains a style end-tag breakout sequence', position: 0 });
+    state.failClosed = true;
+  }
+  if (!state.failClosed && verifyCanonical && output.length > 0) {
+    const verification = evaluate(output, options, mode, false);
+    if (verification.output !== output) {
+      addFinding(state, { code: 'CSSCAGE_MALFORMED_CSS', message: 'serialized output is not a stable canonical form; output was suppressed fail-closed', position: 0 });
+      state.failClosed = true;
+    }
+  }
+  if (state.failClosed) {
     output = '';
     stats.outputBytes = 0;
   }

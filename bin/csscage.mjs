@@ -22,8 +22,8 @@ function neutralizeControls(text) {
   let output = '';
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
-    const bidi = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0x061c;
-    if ((code < 32 && code !== 10 && code !== 9) || code === 127 || (code >= 128 && code <= 159) || bidi) {
+    const bidi = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0x061c || (code >= 0x200b && code <= 0x200f);
+    if ((code < 32 && code !== 10 && code !== 9) || code === 127 || (code >= 128 && code <= 159) || bidi || code === 0x2028 || code === 0x2029) {
       output += '<U+' + code.toString(16).toUpperCase().padStart(4, '0') + '>';
     } else {
       output += text[index];
@@ -117,8 +117,12 @@ function policyOptions(args) {
   return options;
 }
 
+function escapeJsonForTerminal(text) {
+  return text.replace(/[\u0080-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
 function printJson(value) {
-  process.stdout.write(JSON.stringify(value, null, 2) + '\n');
+  process.stdout.write(escapeJsonForTerminal(JSON.stringify(value, null, 2)) + '\n');
 }
 
 function main(argv) {

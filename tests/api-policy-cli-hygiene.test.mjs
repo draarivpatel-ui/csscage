@@ -529,3 +529,33 @@ test('packaged file list does not include tests or scratch', () => {
   assert.ok(pkg.files.includes('cjs'));
   assert.ok(pkg.files.includes('types'));
 });
+
+test('unicode-bidi cannot receive a value through var()', () => {
+  const options = { allowCustomProperties: true, allowVariables: true };
+  const result = expectInlineUnsafe('--x:bidi-override;unicode-bidi:var(--x)', 'CSSCAGE_DANGEROUS_VALUE', options);
+  assert.ok(!result.style.includes('unicode-bidi'));
+  const fallback = expectInlineUnsafe('unicode-bidi:var(--missing,bidi-override)', 'CSSCAGE_DANGEROUS_VALUE', options);
+  assert.equal(fallback.style, '');
+});
+
+test('CLI JSON escapes terminal control and bidi format characters', () => {
+  const input = '.a{background:url("https://evil.example/x\u200e\u2028\u0085")}' ;
+  const result = runCli(['audit', '-', '--json'], input);
+  assert.equal(result.status, 1);
+  assert.ok(!result.stdout.includes('\u200e'));
+  assert.ok(!result.stdout.includes('\u2028'));
+  assert.ok(!result.stdout.includes('\u0085'));
+  assert.ok(result.stdout.includes('\\u200e'));
+  assert.ok(result.stdout.includes('\\u2028'));
+  assert.ok(result.stdout.includes('\\u0085'));
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.safe, false);
+});
+
+test('CLI stderr neutralizes left-to-right and right-to-left marks', () => {
+  const bad = 'bad\u200ename.css';
+  const result = runCli(['audit', bad]);
+  assert.equal(result.status, 2);
+  assert.ok(!result.stderr.includes('\u200e'));
+  assert.ok(result.stderr.includes('<U+200E>'));
+});
