@@ -204,6 +204,16 @@ for (const [declaration, code] of overlayCases) {
   });
 }
 
+test('strict scope closes the relative-position inset escape', () => {
+  const result = expectUnsafe('.card{position:relative;left:-500000px;top:-200px;z-index:auto}', 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', { scopeSelector: '.user-content' });
+  assert.equal(result.css.includes('left:-500000px'), false);
+  assert.equal(result.css.includes('top:-200px'), false);
+});
+
+test('strict positioning permits zero inset offsets', () => {
+  expectInlineSafe('position:relative;left:0;top:0px;inset:auto 0');
+});
+
 test('theme preset allows common visual features', () => {
   const result = expectInlineSafe('transform:translateX(1px);filter:blur(1px);animation:fade 1s;content:"x";opacity:0', { preset: 'theme' });
   assert.ok(result.style.includes('transform'));

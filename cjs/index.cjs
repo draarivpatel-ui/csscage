@@ -2271,6 +2271,24 @@ function firstNumericToken(tokens) {
   return null;
 }
 
+const INSET_PROPERTIES = new Set([
+  'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-block-end', 'inset-block-start',
+  'inset-inline', 'inset-inline-end', 'inset-inline-start'
+]);
+
+function insetHasMovement(tokens) {
+  for (const token of tokens) {
+    if (token.type === 'whitespace') continue;
+    if (token.type === 'number' || token.type === 'percentage' || token.type === 'dimension') {
+      if (token.numberValue !== 0) return true;
+      continue;
+    }
+    if (token.type === 'ident' && token.value.toLowerCase() === 'auto') continue;
+    return true;
+  }
+  return false;
+}
+
 function validatePropertySpecific(declaration, compactValue, policy, state, meta) {
   const property = declaration.property.toLowerCase();
   let ok = true;
@@ -2311,6 +2329,10 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
       reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'out-of-flow positioning is disabled by this policy', token, meta);
       ok = false;
     }
+  }
+  if (INSET_PROPERTIES.has(property) && policy.restrictOverlay && !policy.allowPositioning && insetHasMovement(declaration.valueTokens)) {
+    reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'nonzero inset offsets are disabled when out-of-flow positioning is disabled', token, meta);
+    ok = false;
   }
   if (property === 'z-index' && policy.restrictOverlay) {
     if (compactValue !== 'auto') {
