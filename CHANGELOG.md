@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Seeded, deterministic mutation fuzzing of `sanitizeCss` and `sanitizeInlineStyle` as part of `npm test`
+
 ## 1.0.0
 
 Initial release.
