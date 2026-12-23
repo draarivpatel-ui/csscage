@@ -63,6 +63,7 @@ function isNonGlobalIpv4(parts) {
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 0) return true;
+  if (a === 192 && b === 88 && parts[2] === 99) return true;
   if (a === 192 && b === 168) return true;
   if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
   if (a === 203 && b === 0) return true;
@@ -136,7 +137,9 @@ function isNonGlobalIpv6(groups) {
   if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) {
     return isNonGlobalIpv4([(groups[6] >> 8) & 255, groups[6] & 255, (groups[7] >> 8) & 255, groups[7] & 255]);
   }
-  return false;
+  if (first === 0x2001 && groups[1] < 0x0200) return true;
+  if (first === 0x3fff && groups[1] < 0x1000) return true;
+  return first < 0x2000 || first >= 0x4000;
 }
 
 
@@ -913,7 +916,7 @@ function parseRuleRange(tokens, start, end, pairs) {
             worklist.push({ start: boundary.index + 1, end: closeIndex, target: rule.children, depth: item.depth + 1, kind });
           } else {
             const parsed = parseDeclarationList(tokens, boundary.index + 1, closeIndex);
-            errors.push(...parsed.errors);
+            for (const error of parsed.errors) errors.push(error);
             rule.declarations = parsed.declarations;
           }
           cursor = closeIndex + 1;
@@ -931,7 +934,7 @@ function parseRuleRange(tokens, start, end, pairs) {
         }
         const selectorTokens = trimTokenRange(tokens.slice(cursor, boundary.index));
         const parsed = parseDeclarationList(tokens, boundary.index + 1, closeIndex);
-        errors.push(...parsed.errors);
+        for (const error of parsed.errors) errors.push(error);
         item.target.push({
           type: item.kind === 'keyframe-rules' ? 'keyframe-rule' : 'qualified-rule',
           selectorTokens,
@@ -984,7 +987,7 @@ function isIdentChar(code) {
   return isIdentStart(code) || isDigit(code) || code === 45;
 }
 
-function serializeIdentifier(value) {
+function serializeIdentifier(value, digitMayStart = false) {
   const text = String(value);
   let output = '';
   let index = 0;
@@ -994,7 +997,7 @@ function serializeIdentifier(value) {
     const width = code > 0xffff ? 2 : 1;
     const firstDigit = logicalIndex === 0 && isDigit(code);
     const secondDigitAfterDash = logicalIndex === 1 && isDigit(code) && text.charCodeAt(0) === 45;
-    if (!isIdentChar(code) || firstDigit || secondDigitAfterDash || code === 60 || code === 62) output += hexEscape(code);
+    if (!isIdentChar(code) || (!digitMayStart && (firstDigit || secondDigitAfterDash)) || code === 0xfeff) output += hexEscape(code);
     else output += String.fromCodePoint(code);
     index += width;
     logicalIndex += 1;
@@ -1010,7 +1013,7 @@ function serializeString(value) {
     const code = text.codePointAt(index);
     const width = code > 0xffff ? 2 : 1;
     if (code === 34 || code === 92) output += '\\' + String.fromCodePoint(code);
-    else if (code < 32 || code === 127 || (code >= 128 && code <= 159) || code === 60 || code === 0x2028 || code === 0x2029) output += hexEscape(code);
+    else if (code < 32 || code === 127 || (code >= 128 && code <= 159) || code === 60 || code === 0x2028 || code === 0x2029 || code === 0xfeff) output += hexEscape(code);
     else output += String.fromCodePoint(code);
     index += width;
   }
@@ -1026,7 +1029,7 @@ function serializeToken(token) {
     case 'ident': return serializeIdentifier(token.value);
     case 'function': return serializeIdentifier(token.value) + '(';
     case 'at-keyword': return '@' + serializeIdentifier(token.value);
-    case 'hash': return '#' + serializeIdentifier(token.value);
+    case 'hash': return '#' + serializeIdentifier(token.value, !token.isId);
     case 'string':
     case 'bad-string': return serializeString(token.value);
     case 'url':
@@ -1056,7 +1059,7 @@ function tokenEndsIdentLike(token) {
 }
 
 function tokenStartsIdentLike(token) {
-  return token.type === 'ident' || token.type === 'function' || token.type === 'dimension' || token.type === 'hash' || token.type === 'at-keyword';
+  return token.type === 'ident' || token.type === 'function' || token.type === 'dimension' || token.type === 'at-keyword';
 }
 
 function tokenIsNumeric(token) {
@@ -1127,6 +1130,7 @@ function isSensitiveAttribute(name) {
   const lower = name.toLowerCase();
   if (lower === 'value' || lower === 'name' || lower === 'href' || lower === 'src' || lower === 'token' || lower === 'csrf') return true;
   if (lower === 'action' || lower === 'formaction' || lower === 'poster' || lower === 'style') return true;
+  if (lower === 'content' || lower === 'nonce' || lower === 'srcset' || lower === 'srcdoc' || lower === 'data' || lower === 'ping') return true;
   if (lower.startsWith('data-')) return true;
   return lower.includes('token') || lower.includes('csrf') || lower.includes('secret') || lower.includes('password') ||
     lower.includes('session') || lower.includes('credential') || lower.includes('auth') || lower.includes('passkey');
@@ -1201,6 +1205,8 @@ const SAFE_PSEUDO_ELEMENTS = new Set([
   'view-transition-old'
 ]);
 
+const SINGLE_COLON_PSEUDO_ELEMENTS = new Set(['after', 'before', 'first-letter', 'first-line']);
+
 const ESCAPING_PSEUDOS = new Set(['host', 'host-context', 'part', 'slotted', 'root', 'scope']);
 const RELATIONAL_ORACLE_PSEUDOS = new Set(['has']);
 
@@ -1248,6 +1254,10 @@ function splitSelectorList(tokens) {
 
 function isCombinator(token) {
   return token.type === 'delim' && (token.value === '>' || token.value === '+' || token.value === '~');
+}
+
+function isClassName(tokens, index) {
+  return index > 0 && tokens[index - 1].type === 'delim' && tokens[index - 1].value === '.';
 }
 
 function inspectSelectorPart(part, policy, report) {
@@ -1305,7 +1315,7 @@ function inspectSelectorPart(part, policy, report) {
       startOfComplex = true;
       continue;
     }
-    if (token.type === 'ident' && !attributeInterior.has(index)) {
+    if (token.type === 'ident' && !attributeInterior.has(index) && !isClassName(part, index)) {
       const lower = token.value.toLowerCase();
       if (lower === 'html' || lower === 'body' || lower === 'head') {
         report('CSSCAGE_ESCAPING_SELECTOR_BLOCKED', 'selector targets document structure outside the isolated scope', token);
@@ -1332,7 +1342,7 @@ function inspectSelectorPart(part, policy, report) {
         } else if (RELATIONAL_ORACLE_PSEUDOS.has(pseudo.name)) {
           report('CSSCAGE_DISALLOWED_PSEUDO_SELECTOR', 'relational has() selectors are disabled', pseudo.token);
           ok = false;
-        } else if (pseudo.doubleColon) {
+        } else if (pseudo.doubleColon || (!pseudo.functional && SINGLE_COLON_PSEUDO_ELEMENTS.has(pseudo.name))) {
           if (!policy.allowPseudoElements || !SAFE_PSEUDO_ELEMENTS.has(pseudo.name)) {
             report('CSSCAGE_DISALLOWED_PSEUDO_SELECTOR', 'pseudo element is not allowed', pseudo.token);
             ok = false;
@@ -2110,6 +2120,12 @@ function analyzeUrlFunction(tokens, index, closeIndex, policy, state, meta, urlR
   return true;
 }
 
+function isOpaqueInImage(token) {
+  if (token.type !== 'function') return false;
+  const name = token.value.toLowerCase();
+  return name === 'url' || name === 'type' || name.endsWith('-gradient');
+}
+
 function analyzeValueTokens(tokens, policy, state, pairs, meta) {
   const localByGlobal = new Map();
   for (let index = 0; index < tokens.length; index += 1) localByGlobal.set(tokens[index].index, index);
@@ -2201,7 +2217,7 @@ function analyzeValueTokens(tokens, policy, state, pairs, meta) {
         calc = name === 'calc' || name === 'min' || name === 'max' || name === 'clamp';
         imageStrings = name === 'image-set' || name === '-webkit-image-set' || name === 'image';
       }
-      if (!imageStrings && token.type === '(' && stack.length > 0) imageStrings = stack[stack.length - 1].imageStrings;
+      if (!imageStrings && stack.length > 0 && !isOpaqueInImage(token)) imageStrings = stack[stack.length - 1].imageStrings;
       if (calc) calcDepth += 1;
       stack.push({ closeType: token.type === '[' ? ']' : token.type === '{' ? '}' : ')', calc, imageStrings });
       continue;
@@ -2218,6 +2234,7 @@ function analyzeValueTokens(tokens, policy, state, pairs, meta) {
   const compactValue = compact.value;
   const compactChecks = [
     ['expression(', 'CSSCAGE_LEGACY_SCRIPT_EXECUTION', 'legacy expression() execution is blocked'],
+    ['progid:', 'CSSCAGE_LEGACY_SCRIPT_EXECUTION', 'legacy IE filters can load external resources'],
     ['javascript:', 'CSSCAGE_DANGEROUS_SCHEME', 'javascript: URLs are blocked'],
     ['vbscript:', 'CSSCAGE_DANGEROUS_SCHEME', 'vbscript: URLs are blocked'],
     ['data:', 'CSSCAGE_DANGEROUS_SCHEME', 'data: URLs are blocked'],
@@ -2264,17 +2281,18 @@ function rewriteValueTokens(tokens, analysis, pairs, localByGlobal) {
   return output;
 }
 
-function firstNumericToken(tokens) {
-  for (const token of tokens) {
-    if (token.type === 'number' || token.type === 'percentage' || token.type === 'dimension') return token;
-  }
-  return null;
-}
-
 const INSET_PROPERTIES = new Set([
   'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-block-end', 'inset-block-start',
   'inset-inline', 'inset-inline-end', 'inset-inline-start'
 ]);
+
+const CSS_WIDE_KEYWORDS = ['inherit', 'initial', 'unset', 'revert', 'revert-layer'];
+const IN_FLOW_POSITIONS = new Set(['static', 'relative', ...CSS_WIDE_KEYWORDS]);
+
+function onlyNumericToken(tokens) {
+  const visible = tokens.filter((token) => token.type !== 'whitespace');
+  return visible.length === 1 && (visible[0].type === 'number' || visible[0].type === 'percentage') ? visible[0] : null;
+}
 
 function insetHasMovement(tokens) {
   for (const token of tokens) {
@@ -2322,10 +2340,14 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
     ok = false;
   }
   if (property === 'position' && policy.restrictOverlay) {
-    if (compactValue === 'fixed' && !policy.allowFixedPosition) {
+    const outOfFlow = compactValue === 'absolute' || compactValue === 'sticky' || compactValue === '-webkit-sticky';
+    if (compactValue !== 'fixed' && !outOfFlow && !IN_FLOW_POSITIONS.has(compactValue)) {
+      reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'position must be a single known keyword', token, meta);
+      ok = false;
+    } else if (compactValue === 'fixed' && !policy.allowFixedPosition) {
       reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'fixed positioning can escape the trusted layout', token, meta);
       ok = false;
-    } else if ((compactValue === 'absolute' || compactValue === 'sticky') && !policy.allowPositioning) {
+    } else if (outOfFlow && !policy.allowPositioning) {
       reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'out-of-flow positioning is disabled by this policy', token, meta);
       ok = false;
     }
@@ -2336,16 +2358,16 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
   }
   if (property === 'z-index' && policy.restrictOverlay) {
     if (compactValue !== 'auto') {
-      const numeric = firstNumericToken(declaration.valueTokens);
-      if (!numeric || compactValue.includes('calc(') || !Number.isInteger(numeric.numberValue) || Math.abs(numeric.numberValue) > policy.maxZIndex) {
+      const numeric = onlyNumericToken(declaration.valueTokens);
+      if (!numeric || numeric.type !== 'number' || !Number.isInteger(numeric.numberValue) || Math.abs(numeric.numberValue) > policy.maxZIndex) {
         reportSecurityFinding(state, 'CSSCAGE_Z_INDEX_TOO_LARGE', 'z-index exceeds the policy bound or is not a simple integer', token, { ...(meta || {}), limit: policy.maxZIndex });
         ok = false;
       }
     }
   }
   if (property === 'opacity' && !policy.allowOpacityZero && policy.restrictOverlay) {
-    const numeric = firstNumericToken(declaration.valueTokens);
-    if ((numeric && numeric.numberValue === 0 && declaration.valueTokens.filter((item) => item.type !== 'whitespace').length === 1) || compactValue === 'calc(0)' || compactValue === 'calc(0%)' || compactValue.includes('calc(') || compactValue.includes('min(') || compactValue.includes('max(') || compactValue.includes('clamp(')) {
+    const numeric = onlyNumericToken(declaration.valueTokens);
+    if (numeric ? !(numeric.numberValue > 0) : !CSS_WIDE_KEYWORDS.includes(compactValue)) {
       reportSecurityFinding(state, 'CSSCAGE_INVISIBLE_TRAP_BLOCKED', 'zero-opacity interactive traps are blocked', token, meta);
       ok = false;
     }
@@ -2354,7 +2376,7 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
     reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'var() cannot supply unicode-bidi values', token, meta);
     ok = false;
   }
-  if (property === 'unicode-bidi' && (compactValue === 'bidi-override' || compactValue === 'plaintext' || compactValue === 'isolate-override')) {
+  if (property === 'unicode-bidi' && (compactValue.includes('bidi-override') || compactValue.includes('plaintext') || compactValue.includes('isolate-override'))) {
     reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'bidirectional text override values are blocked', token, meta);
     ok = false;
   }
@@ -2454,8 +2476,9 @@ function selectorAlreadyScoped(selector, scopeSelector) {
   if (!scopeSelector || !selector.startsWith(scopeSelector)) return false;
   const rest = selector.slice(scopeSelector.length);
   if (rest.length === 0) return true;
+  if (/^\s*(?:[+~]|\|\|)/u.test(rest)) return false;
   if (rest[0] === ' ' || rest[0] === '\t' || rest[0] === '\n' || rest[0] === '\f' || rest[0] === '\r') return true;
-  return rest[0] === '>' || rest[0] === '+' || rest[0] === '~';
+  return rest[0] === '>';
 }
 
 function sanitizeOneRule(rule, policy, state, pairs, sanitizedChildren, strippedRules, strippedDeclarations, scopeSelector, parentMeta) {
@@ -2471,8 +2494,8 @@ function sanitizeOneRule(rule, policy, state, pairs, sanitizedChildren, stripped
     }
     const finalSelectors = isKeyframe || !scopeSelector ? selectors : selectors.map((selector) => selectorAlreadyScoped(selector, scopeSelector) ? selector : scopeSelector + ' ' + selector);
     const declarations = [];
+    const meta = { selector: finalSelectors.join(','), atRule: parentMeta.atRule };
     for (const declaration of rule.declarations) {
-      const meta = { selector: finalSelectors.join(','), atRule: parentMeta.atRule };
       const clean = sanitizeDeclaration(declaration, policy, state, pairs, meta);
       if (clean) declarations.push(clean);
       else stripDeclaration(strippedDeclarations, declaration, meta);
@@ -2867,7 +2890,8 @@ function evaluate(input, options, mode, verifyCanonical = true) {
   const stats = emptyStats();
   const preliminaryText = typeof input === 'string' ? input : '';
   const state = createSecurityState(policy, createLineIndexer(preliminaryText));
-  const text = validateInputText(input, policy, state, stats);
+  let text = validateInputText(input, policy, state, stats);
+  if (text !== null && text.charCodeAt(0) === 0xfeff) text = ' ' + text.slice(1);
   let output = '';
   let strippedRules = [];
   let strippedDeclarations = [];

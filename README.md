@@ -6,9 +6,13 @@ csscage parses CSS with a dedicated iterative CSS Syntax Level 3 style tokenizer
 
 ## Install
 
+`csscage` is not on npm yet, so install it from GitHub:
+
 ```sh
-npm install csscage
+npm install --allow-git=root github:draarivpatel-ui/csscage
 ```
+
+npm 12 and newer need `--allow-git=root` to install a package from GitHub. Add the line `allow-git=root` to your project's `.npmrc` so later `npm install` and `npm ci` runs work too.
 
 Node.js 18 or newer is required. The package has no runtime or development dependencies.
 
@@ -111,7 +115,7 @@ Host matching is exact. Even an allowlisted host is rejected when it is loopback
 
 csscage blocks attribute selectors that inspect sensitive state, including:
 
-- `value`, `name`, `href`, `src`, `action`, `formaction`, `poster` and `style`
+- `value`, `name`, `href`, `src`, `srcset`, `srcdoc`, `action`, `formaction`, `poster`, `ping`, `data`, `content`, `nonce` and `style`
 - every `data-*` attribute
 - names containing token, csrf, secret, password, session, credential, auth or passkey material
 - substring operators such as `^=`, `*=` and `$=` on those attributes
@@ -126,9 +130,11 @@ Set `scopeSelector` to prefix every surviving qualified selector:
 sanitizeCss(input, { scopeSelector: '.user-content' });
 ```
 
-`.card, .note` becomes `.user-content .card,.user-content .note`. Selectors targeting `html`, `body`, `head`, `:root`, `:host`, `::part` or `::slotted` are removed. Keyframe selectors are not scoped because they are animation timeline selectors rather than DOM selectors.
+`.card, .note` becomes `.user-content .card,.user-content .note`. A selector that already starts with the scope is kept as it is, unless it goes on to a sibling of the scope element. Then it is prefixed too. Selectors targeting `html`, `body`, `head`, `:root`, `:host`, `::part` or `::slotted` are removed. Keyframe selectors are not scoped because they are animation timeline selectors rather than DOM selectors.
 
 ## CLI
+
+The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no csscage audit input.css`.
 
 ```sh
 csscage audit input.css
@@ -145,7 +151,7 @@ Exit codes:
 
 ## Resource bounds and fail-closed behavior
 
-The policy includes input bytes, output bytes, rule count, declaration count, selector length, nesting depth, numeric magnitude and finding count limits. The parser is iterative and does not use recursive descent for nested input. Control characters, bidirectional override controls and unpaired surrogates are rejected. When the finding cap is exceeded, csscage adds a sentinel finding and suppresses output fail-closed.
+The policy includes input bytes, output bytes, rule count, declaration count, selector length, nesting depth, numeric magnitude and finding count limits. The parser is iterative and does not use recursive descent for nested input. Control characters, bidirectional override controls and unpaired surrogates are rejected. A syntax error anywhere suppresses the whole output, and native CSS nesting counts as a syntax error here. When the finding cap is exceeded, csscage adds a sentinel finding and suppresses output fail-closed.
 
 ## Security model
 

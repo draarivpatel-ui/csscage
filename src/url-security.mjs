@@ -19,6 +19,7 @@ function isNonGlobalIpv4(parts) {
   if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 0) return true;
+  if (a === 192 && b === 88 && parts[2] === 99) return true;
   if (a === 192 && b === 168) return true;
   if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
   if (a === 203 && b === 0) return true;
@@ -92,7 +93,9 @@ function isNonGlobalIpv6(groups) {
   if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) {
     return isNonGlobalIpv4([(groups[6] >> 8) & 255, groups[6] & 255, (groups[7] >> 8) & 255, groups[7] & 255]);
   }
-  return false;
+  if (first === 0x2001 && groups[1] < 0x0200) return true;
+  if (first === 0x3fff && groups[1] < 0x1000) return true;
+  return first < 0x2000 || first >= 0x4000;
 }
 
 
