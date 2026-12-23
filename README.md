@@ -6,9 +6,13 @@ csscage parses CSS with a dedicated iterative CSS Syntax Level 3 style tokenizer
 
 ## Install
 
+`csscage` is not on npm yet, so install it from GitHub:
+
 ```sh
-npm install csscage
+npm install --allow-git=root github:draarivpatel-ui/csscage
 ```
+
+npm 12 and newer need `--allow-git=root` to install a package from GitHub.
 
 Node.js 18 or newer is required. The package has no runtime or development dependencies.
 
@@ -129,6 +133,8 @@ sanitizeCss(input, { scopeSelector: '.user-content' });
 `.card, .note` becomes `.user-content .card,.user-content .note`. Selectors targeting `html`, `body`, `head`, `:root`, `:host`, `::part` or `::slotted` are removed. Keyframe selectors are not scoped because they are animation timeline selectors rather than DOM selectors.
 
 ## CLI
+
+The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no csscage --help`.
 
 ```sh
 csscage audit input.css
