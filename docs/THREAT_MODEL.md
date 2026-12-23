@@ -6,7 +6,7 @@ csscage assumes the attacker controls all bytes of a CSS stylesheet or inline st
 
 ### CSS injection and legacy script execution
 
-The tokenizer decodes CSS hexadecimal escapes before policy checks. Comments are removed during tokenization. Comment-split names such as expression or url forms are treated as hostile mutation attempts. Legacy execution surfaces including `expression()`, `behavior` and `-moz-binding` are blocked. Literal and decoded style end-tag breakout sequences are rejected, and strings are serialized with `<` escaped.
+The tokenizer decodes CSS hexadecimal escapes before policy checks. Comments are removed during tokenization. Comment-split names such as expression or url forms are treated as hostile mutation attempts. Legacy execution surfaces including `expression()`, `behavior`, `-moz-binding` and `progid:` filters are blocked. Literal and decoded style end-tag breakout sequences are rejected, and strings are serialized with `<` escaped.
 
 ### SSRF and tracking resources
 

@@ -254,7 +254,7 @@ function parseRuleRange(tokens, start, end, pairs) {
             worklist.push({ start: boundary.index + 1, end: closeIndex, target: rule.children, depth: item.depth + 1, kind });
           } else {
             const parsed = parseDeclarationList(tokens, boundary.index + 1, closeIndex);
-            errors.push(...parsed.errors);
+            for (const error of parsed.errors) errors.push(error);
             rule.declarations = parsed.declarations;
           }
           cursor = closeIndex + 1;
@@ -272,7 +272,7 @@ function parseRuleRange(tokens, start, end, pairs) {
         }
         const selectorTokens = trimTokenRange(tokens.slice(cursor, boundary.index));
         const parsed = parseDeclarationList(tokens, boundary.index + 1, closeIndex);
-        errors.push(...parsed.errors);
+        for (const error of parsed.errors) errors.push(error);
         item.target.push({
           type: item.kind === 'keyframe-rules' ? 'keyframe-rule' : 'qualified-rule',
           selectorTokens,

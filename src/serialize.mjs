@@ -18,7 +18,7 @@ function isIdentChar(code) {
   return isIdentStart(code) || isDigit(code) || code === 45;
 }
 
-export function serializeIdentifier(value) {
+export function serializeIdentifier(value, digitMayStart = false) {
   const text = String(value);
   let output = '';
   let index = 0;
@@ -28,7 +28,7 @@ export function serializeIdentifier(value) {
     const width = code > 0xffff ? 2 : 1;
     const firstDigit = logicalIndex === 0 && isDigit(code);
     const secondDigitAfterDash = logicalIndex === 1 && isDigit(code) && text.charCodeAt(0) === 45;
-    if (!isIdentChar(code) || firstDigit || secondDigitAfterDash || code === 60 || code === 62) output += hexEscape(code);
+    if (!isIdentChar(code) || (!digitMayStart && (firstDigit || secondDigitAfterDash)) || code === 0xfeff) output += hexEscape(code);
     else output += String.fromCodePoint(code);
     index += width;
     logicalIndex += 1;
@@ -44,7 +44,7 @@ export function serializeString(value) {
     const code = text.codePointAt(index);
     const width = code > 0xffff ? 2 : 1;
     if (code === 34 || code === 92) output += '\\' + String.fromCodePoint(code);
-    else if (code < 32 || code === 127 || (code >= 128 && code <= 159) || code === 60 || code === 0x2028 || code === 0x2029) output += hexEscape(code);
+    else if (code < 32 || code === 127 || (code >= 128 && code <= 159) || code === 60 || code === 0x2028 || code === 0x2029 || code === 0xfeff) output += hexEscape(code);
     else output += String.fromCodePoint(code);
     index += width;
   }
@@ -60,7 +60,7 @@ export function serializeToken(token) {
     case 'ident': return serializeIdentifier(token.value);
     case 'function': return serializeIdentifier(token.value) + '(';
     case 'at-keyword': return '@' + serializeIdentifier(token.value);
-    case 'hash': return '#' + serializeIdentifier(token.value);
+    case 'hash': return '#' + serializeIdentifier(token.value, !token.isId);
     case 'string':
     case 'bad-string': return serializeString(token.value);
     case 'url':
@@ -90,7 +90,7 @@ function tokenEndsIdentLike(token) {
 }
 
 function tokenStartsIdentLike(token) {
-  return token.type === 'ident' || token.type === 'function' || token.type === 'dimension' || token.type === 'hash' || token.type === 'at-keyword';
+  return token.type === 'ident' || token.type === 'function' || token.type === 'dimension' || token.type === 'at-keyword';
 }
 
 function tokenIsNumeric(token) {

@@ -7,6 +7,7 @@ function isSensitiveAttribute(name) {
   const lower = name.toLowerCase();
   if (lower === 'value' || lower === 'name' || lower === 'href' || lower === 'src' || lower === 'token' || lower === 'csrf') return true;
   if (lower === 'action' || lower === 'formaction' || lower === 'poster' || lower === 'style') return true;
+  if (lower === 'content' || lower === 'nonce' || lower === 'srcset' || lower === 'srcdoc' || lower === 'data' || lower === 'ping') return true;
   if (lower.startsWith('data-')) return true;
   return lower.includes('token') || lower.includes('csrf') || lower.includes('secret') || lower.includes('password') ||
     lower.includes('session') || lower.includes('credential') || lower.includes('auth') || lower.includes('passkey');
@@ -81,6 +82,8 @@ const SAFE_PSEUDO_ELEMENTS = new Set([
   'view-transition-old'
 ]);
 
+const SINGLE_COLON_PSEUDO_ELEMENTS = new Set(['after', 'before', 'first-letter', 'first-line']);
+
 const ESCAPING_PSEUDOS = new Set(['host', 'host-context', 'part', 'slotted', 'root', 'scope']);
 const RELATIONAL_ORACLE_PSEUDOS = new Set(['has']);
 
@@ -128,6 +131,10 @@ function splitSelectorList(tokens) {
 
 function isCombinator(token) {
   return token.type === 'delim' && (token.value === '>' || token.value === '+' || token.value === '~');
+}
+
+function isClassName(tokens, index) {
+  return index > 0 && tokens[index - 1].type === 'delim' && tokens[index - 1].value === '.';
 }
 
 function inspectSelectorPart(part, policy, report) {
@@ -185,7 +192,7 @@ function inspectSelectorPart(part, policy, report) {
       startOfComplex = true;
       continue;
     }
-    if (token.type === 'ident' && !attributeInterior.has(index)) {
+    if (token.type === 'ident' && !attributeInterior.has(index) && !isClassName(part, index)) {
       const lower = token.value.toLowerCase();
       if (lower === 'html' || lower === 'body' || lower === 'head') {
         report('CSSCAGE_ESCAPING_SELECTOR_BLOCKED', 'selector targets document structure outside the isolated scope', token);
@@ -212,7 +219,7 @@ function inspectSelectorPart(part, policy, report) {
         } else if (RELATIONAL_ORACLE_PSEUDOS.has(pseudo.name)) {
           report('CSSCAGE_DISALLOWED_PSEUDO_SELECTOR', 'relational has() selectors are disabled', pseudo.token);
           ok = false;
-        } else if (pseudo.doubleColon) {
+        } else if (pseudo.doubleColon || (!pseudo.functional && SINGLE_COLON_PSEUDO_ELEMENTS.has(pseudo.name))) {
           if (!policy.allowPseudoElements || !SAFE_PSEUDO_ELEMENTS.has(pseudo.name)) {
             report('CSSCAGE_DISALLOWED_PSEUDO_SELECTOR', 'pseudo element is not allowed', pseudo.token);
             ok = false;

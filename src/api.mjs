@@ -200,7 +200,8 @@ function evaluate(input, options, mode, verifyCanonical = true) {
   const stats = emptyStats();
   const preliminaryText = typeof input === 'string' ? input : '';
   const state = createSecurityState(policy, createLineIndexer(preliminaryText));
-  const text = validateInputText(input, policy, state, stats);
+  let text = validateInputText(input, policy, state, stats);
+  if (text !== null && text.charCodeAt(0) === 0xfeff) text = ' ' + text.slice(1);
   let output = '';
   let strippedRules = [];
   let strippedDeclarations = [];

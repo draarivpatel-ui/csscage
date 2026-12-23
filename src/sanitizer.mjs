@@ -185,6 +185,12 @@ function analyzeUrlFunction(tokens, index, closeIndex, policy, state, meta, urlR
   return true;
 }
 
+function isOpaqueInImage(token) {
+  if (token.type !== 'function') return false;
+  const name = token.value.toLowerCase();
+  return name === 'url' || name === 'type' || name.endsWith('-gradient');
+}
+
 function analyzeValueTokens(tokens, policy, state, pairs, meta) {
   const localByGlobal = new Map();
   for (let index = 0; index < tokens.length; index += 1) localByGlobal.set(tokens[index].index, index);
@@ -276,7 +282,7 @@ function analyzeValueTokens(tokens, policy, state, pairs, meta) {
         calc = name === 'calc' || name === 'min' || name === 'max' || name === 'clamp';
         imageStrings = name === 'image-set' || name === '-webkit-image-set' || name === 'image';
       }
-      if (!imageStrings && token.type === '(' && stack.length > 0) imageStrings = stack[stack.length - 1].imageStrings;
+      if (!imageStrings && stack.length > 0 && !isOpaqueInImage(token)) imageStrings = stack[stack.length - 1].imageStrings;
       if (calc) calcDepth += 1;
       stack.push({ closeType: token.type === '[' ? ']' : token.type === '{' ? '}' : ')', calc, imageStrings });
       continue;
@@ -293,6 +299,7 @@ function analyzeValueTokens(tokens, policy, state, pairs, meta) {
   const compactValue = compact.value;
   const compactChecks = [
     ['expression(', 'CSSCAGE_LEGACY_SCRIPT_EXECUTION', 'legacy expression() execution is blocked'],
+    ['progid:', 'CSSCAGE_LEGACY_SCRIPT_EXECUTION', 'legacy IE filters can load external resources'],
     ['javascript:', 'CSSCAGE_DANGEROUS_SCHEME', 'javascript: URLs are blocked'],
     ['vbscript:', 'CSSCAGE_DANGEROUS_SCHEME', 'vbscript: URLs are blocked'],
     ['data:', 'CSSCAGE_DANGEROUS_SCHEME', 'data: URLs are blocked'],
@@ -339,17 +346,18 @@ function rewriteValueTokens(tokens, analysis, pairs, localByGlobal) {
   return output;
 }
 
-function firstNumericToken(tokens) {
-  for (const token of tokens) {
-    if (token.type === 'number' || token.type === 'percentage' || token.type === 'dimension') return token;
-  }
-  return null;
-}
-
 const INSET_PROPERTIES = new Set([
   'top', 'right', 'bottom', 'left', 'inset', 'inset-block', 'inset-block-end', 'inset-block-start',
   'inset-inline', 'inset-inline-end', 'inset-inline-start'
 ]);
+
+const CSS_WIDE_KEYWORDS = ['inherit', 'initial', 'unset', 'revert', 'revert-layer'];
+const IN_FLOW_POSITIONS = new Set(['static', 'relative', ...CSS_WIDE_KEYWORDS]);
+
+function onlyNumericToken(tokens) {
+  const visible = tokens.filter((token) => token.type !== 'whitespace');
+  return visible.length === 1 && (visible[0].type === 'number' || visible[0].type === 'percentage') ? visible[0] : null;
+}
 
 function insetHasMovement(tokens) {
   for (const token of tokens) {
@@ -397,10 +405,14 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
     ok = false;
   }
   if (property === 'position' && policy.restrictOverlay) {
-    if (compactValue === 'fixed' && !policy.allowFixedPosition) {
+    const outOfFlow = compactValue === 'absolute' || compactValue === 'sticky' || compactValue === '-webkit-sticky';
+    if (compactValue !== 'fixed' && !outOfFlow && !IN_FLOW_POSITIONS.has(compactValue)) {
+      reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'position must be a single known keyword', token, meta);
+      ok = false;
+    } else if (compactValue === 'fixed' && !policy.allowFixedPosition) {
       reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'fixed positioning can escape the trusted layout', token, meta);
       ok = false;
-    } else if ((compactValue === 'absolute' || compactValue === 'sticky') && !policy.allowPositioning) {
+    } else if (outOfFlow && !policy.allowPositioning) {
       reportSecurityFinding(state, 'CSSCAGE_OVERLAY_PROPERTY_BLOCKED', 'out-of-flow positioning is disabled by this policy', token, meta);
       ok = false;
     }
@@ -411,16 +423,16 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
   }
   if (property === 'z-index' && policy.restrictOverlay) {
     if (compactValue !== 'auto') {
-      const numeric = firstNumericToken(declaration.valueTokens);
-      if (!numeric || compactValue.includes('calc(') || !Number.isInteger(numeric.numberValue) || Math.abs(numeric.numberValue) > policy.maxZIndex) {
+      const numeric = onlyNumericToken(declaration.valueTokens);
+      if (!numeric || numeric.type !== 'number' || !Number.isInteger(numeric.numberValue) || Math.abs(numeric.numberValue) > policy.maxZIndex) {
         reportSecurityFinding(state, 'CSSCAGE_Z_INDEX_TOO_LARGE', 'z-index exceeds the policy bound or is not a simple integer', token, { ...(meta || {}), limit: policy.maxZIndex });
         ok = false;
       }
     }
   }
   if (property === 'opacity' && !policy.allowOpacityZero && policy.restrictOverlay) {
-    const numeric = firstNumericToken(declaration.valueTokens);
-    if ((numeric && numeric.numberValue === 0 && declaration.valueTokens.filter((item) => item.type !== 'whitespace').length === 1) || compactValue === 'calc(0)' || compactValue === 'calc(0%)' || compactValue.includes('calc(') || compactValue.includes('min(') || compactValue.includes('max(') || compactValue.includes('clamp(')) {
+    const numeric = onlyNumericToken(declaration.valueTokens);
+    if (numeric ? !(numeric.numberValue > 0) : !CSS_WIDE_KEYWORDS.includes(compactValue)) {
       reportSecurityFinding(state, 'CSSCAGE_INVISIBLE_TRAP_BLOCKED', 'zero-opacity interactive traps are blocked', token, meta);
       ok = false;
     }
@@ -429,7 +441,7 @@ function validatePropertySpecific(declaration, compactValue, policy, state, meta
     reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'var() cannot supply unicode-bidi values', token, meta);
     ok = false;
   }
-  if (property === 'unicode-bidi' && (compactValue === 'bidi-override' || compactValue === 'plaintext' || compactValue === 'isolate-override')) {
+  if (property === 'unicode-bidi' && (compactValue.includes('bidi-override') || compactValue.includes('plaintext') || compactValue.includes('isolate-override'))) {
     reportSecurityFinding(state, 'CSSCAGE_DANGEROUS_VALUE', 'bidirectional text override values are blocked', token, meta);
     ok = false;
   }
@@ -529,8 +541,9 @@ function selectorAlreadyScoped(selector, scopeSelector) {
   if (!scopeSelector || !selector.startsWith(scopeSelector)) return false;
   const rest = selector.slice(scopeSelector.length);
   if (rest.length === 0) return true;
+  if (/^\s*(?:[+~]|\|\|)/u.test(rest)) return false;
   if (rest[0] === ' ' || rest[0] === '\t' || rest[0] === '\n' || rest[0] === '\f' || rest[0] === '\r') return true;
-  return rest[0] === '>' || rest[0] === '+' || rest[0] === '~';
+  return rest[0] === '>';
 }
 
 function sanitizeOneRule(rule, policy, state, pairs, sanitizedChildren, strippedRules, strippedDeclarations, scopeSelector, parentMeta) {
@@ -546,8 +559,8 @@ function sanitizeOneRule(rule, policy, state, pairs, sanitizedChildren, stripped
     }
     const finalSelectors = isKeyframe || !scopeSelector ? selectors : selectors.map((selector) => selectorAlreadyScoped(selector, scopeSelector) ? selector : scopeSelector + ' ' + selector);
     const declarations = [];
+    const meta = { selector: finalSelectors.join(','), atRule: parentMeta.atRule };
     for (const declaration of rule.declarations) {
-      const meta = { selector: finalSelectors.join(','), atRule: parentMeta.atRule };
       const clean = sanitizeDeclaration(declaration, policy, state, pairs, meta);
       if (clean) declarations.push(clean);
       else stripDeclaration(strippedDeclarations, declaration, meta);
