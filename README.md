@@ -12,7 +12,7 @@ csscage parses CSS with a dedicated iterative CSS Syntax Level 3 style tokenizer
 npm install --allow-git=root github:draarivpatel-ui/csscage
 ```
 
-npm 12 and newer need `--allow-git=root` to install a package from GitHub.
+npm 12 and newer need `--allow-git=root` to install a package from GitHub. Add the line `allow-git=root` to your project's `.npmrc` so later `npm install` and `npm ci` runs work too.
 
 Node.js 18 or newer is required. The package has no runtime or development dependencies.
 
@@ -134,7 +134,7 @@ sanitizeCss(input, { scopeSelector: '.user-content' });
 
 ## CLI
 
-The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no csscage --help`.
+The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no csscage audit input.css`.
 
 ```sh
 csscage audit input.css
